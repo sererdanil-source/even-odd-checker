@@ -1,0 +1,180 @@
+import socket
+import json
+import logging
+import sys
+from datetime import datetime
+from typing import Dict, Any, Optional
+
+
+class EvenOddServer:
+    def __init__(self, host: str = 'localhost', port: int = 9090):
+        self.host = host
+        self.port = port
+        self.is_running = False
+        self.setup_logging()
+        
+    def setup_logging(self):
+        """Настройка логирования"""
+        logging.basicConfig(
+            level=logging.INFO,
+            format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+            handlers=[
+                logging.FileHandler('server.log', encoding='utf-8'),
+                logging.StreamHandler(sys.stdout)
+            ]
+        )
+        self.logger = logging.getLogger('EvenOddServer')
+    
+    def is_even(self, number: int) -> bool:
+        """Проверка числа на четность"""
+        return number % 2 == 0
+    
+    def validate_input(self, data: str) -> Dict[str, Any]:
+        """Валидация входных данных"""
+        try:
+            # Удаляем пробелы и проверяем, что строка не пустая
+            cleaned_data = data.strip()
+            if not cleaned_data:
+                return {
+                    'valid': False,
+                    'number': None,
+                    'error': 'Ошибка: Введите число'
+                }
+            
+            # Пробуем преобразовать в целое число
+            number = int(cleaned_data)
+            return {
+                'valid': True,
+                'number': number,
+                'error': None
+            }
+            
+        except ValueError as e:
+            return {
+                'valid': False,
+                'number': None,
+                'error': f'Ошибка: "{data}" не является целым числом'
+            }
+    
+    def process_request(self, data: str) -> str:
+        """Обработка запроса от клиента"""
+        self.logger.info(f"Получены данные от клиента: '{data}'")
+        
+        # Валидация входных данных
+        validation = self.validate_input(data)
+        if not validation['valid']:
+            response = {
+                'success': False,
+                'error': validation['error'],
+                'result': None,
+                'timestamp': datetime.now().isoformat()
+            }
+            self.logger.warning(f"Невалидные данные: {validation['error']}")
+            return json.dumps(response, ensure_ascii=False)
+        
+        number = validation['number']
+        
+        # Проверка четности
+        is_even = self.is_even(number)
+        result_text = "четное" if is_even else "нечетное"
+        
+        response = {
+            'success': True,
+            'error': None,
+            'result': result_text,
+            'number': number,
+            'timestamp': datetime.now().isoformat()
+        }
+        
+        self.logger.info(f"Обработан запрос: число {number} является {result_text}")
+        return json.dumps(response, ensure_ascii=False)
+    
+    def handle_client(self, client_socket: socket.socket, address: tuple):
+        """Обработка подключения клиента"""
+        client_ip, client_port = address
+        self.logger.info(f"Обработка клиента {client_ip}:{client_port}")
+        
+        try:
+            # Получаем данные от клиента
+            data = client_socket.recv(1024).decode('utf-8')
+            if not data:
+                self.logger.warning(f"Клиент {client_ip}:{client_port} отправил пустые данные")
+                return
+            
+            # Обрабатываем запрос
+            response = self.process_request(data)
+            
+            # Отправляем ответ
+            client_socket.send(response.encode('utf-8'))
+            self.logger.info(f"Ответ отправлен клиенту {client_ip}:{client_port}")
+            
+        except socket.error as e:
+            self.logger.error(f"Сетевая ошибка с клиентом {client_ip}:{client_port}: {e}")
+        except Exception as e:
+            error_response = {
+                'success': False,
+                'error': f'Внутренняя ошибка сервера: {str(e)}',
+                'result': None,
+                'timestamp': datetime.now().isoformat()
+            }
+            client_socket.send(json.dumps(error_response, ensure_ascii=False).encode('utf-8'))
+            self.logger.error(f"Ошибка обработки запроса от {client_ip}:{client_port}: {e}")
+        
+        finally:
+            client_socket.close()
+            self.logger.info(f"Соединение с клиентом {client_ip}:{client_port} закрыто")
+    
+    def start(self):
+        """Запуск сервера"""
+        server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        
+        try:
+            server_socket.bind((self.host, self.port))
+            server_socket.listen(5)
+            self.is_running = True
+            
+            self.logger.info("=" * 50)
+            self.logger.info(f"Сервер проверки четности чисел запущен")
+            self.logger.info(f"Адрес: {self.host}:{self.port}")
+            self.logger.info(f"Ожидание подключений...")
+            self.logger.info("=" * 50)
+            
+            while self.is_running:
+                try:
+                    client_socket, addr = server_socket.accept()
+                    self.handle_client(client_socket, addr)
+                    
+                except socket.error as e:
+                    if self.is_running:
+                        self.logger.error(f"Ошибка accept: {e}")
+                    break
+                
+        except Exception as e:
+            self.logger.error(f"Ошибка запуска сервера: {e}")
+        finally:
+            server_socket.close()
+            self.logger.info("Сервер остановлен")
+    
+    def stop(self):
+        """Остановка сервера"""
+        self.is_running = False
+        self.logger.info("Получена команда на остановку сервера")
+
+
+def main():
+    """Основная функция запуска сервера"""
+    print("Запуск сервера проверки четности чисел...")
+    print("Для остановки сервера нажмите Ctrl+C")
+    
+    server = EvenOddServer()
+    
+    try:
+        server.start()
+    except KeyboardInterrupt:
+        server.stop()
+        print("\nСервер остановлен пользователем")
+
+
+if __name__ == "__main__":
+    main()
